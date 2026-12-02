@@ -130,8 +130,12 @@ def main():
     torch.manual_seed(args.seed)
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     torch.backends.cudnn.benchmark = True
-    torch.backends.cuda.matmul.allow_tf32 = True
-    torch.backends.cudnn.allow_tf32 = True
+    if hasattr(torch.backends.cuda.matmul, "fp32_precision"):  # PyTorch >= 2.9 API
+        torch.backends.cuda.matmul.fp32_precision = "tf32"
+        torch.backends.cudnn.conv.fp32_precision = "tf32"
+    else:
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
     amp_dtype = {"bf16": torch.bfloat16, "fp16": torch.float16, "none": None}[args.amp]
     if dev == "cpu":
         amp_dtype = None
@@ -180,15 +184,17 @@ def main():
     last = f"{args.out}/ckpt_last.pt"
     start_epoch, elapsed = 0, 0.0
     if os.path.exists(last) and not args.no_resume:
-        st = torch.load(last, map_location=dev, weights_only=False)
+        # load to CPU: RNG states must stay CPU ByteTensors; load_state_dict moves weights and
+        # optimizer state onto the parameters' device itself
+        st = torch.load(last, map_location="cpu", weights_only=False)
         if st["args"]["epochs"] != args.epochs or st["args"]["batch_size"] != args.batch_size:
             raise SystemExit(f"{last} was made with different --epochs/--batch-size; use --no-resume or a new --out")
         model.load_state_dict(st["model"])
         opt.load_state_dict(st["opt"])
         scaler.load_state_dict(st["scaler"])
-        torch.set_rng_state(st["rng_cpu"])
+        torch.set_rng_state(st["rng_cpu"].cpu())
         if dev == "cuda" and st.get("rng_cuda") is not None:
-            torch.cuda.set_rng_state(st["rng_cuda"])
+            torch.cuda.set_rng_state(st["rng_cuda"].cpu())
         start_epoch, elapsed = st["epoch"], st["elapsed"]
         print(f"resumed from {last} at epoch {start_epoch}")
         log = open(f"{args.out}/log.csv", "a")
