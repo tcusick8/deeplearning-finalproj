@@ -120,6 +120,11 @@ def fig_b7(rows, out):
     cells = defaultdict(list)
     for r in sel:
         cells[(r["epochs"], r["batch_size"])].append(r["acc_h"])
+    # keep only epoch counts run at >= 2 batch sizes (e.g. drops the lone 1000-epoch baseline)
+    per_ep = defaultdict(set)
+    for e, b in cells:
+        per_ep[e].add(b)
+    cells = {k: v for k, v in cells.items() if len(per_ep[k[0]]) >= 2}
     epochs = sorted({e for e, _ in cells})
     batches = sorted({b for _, b in cells})
     if len(epochs) * len(batches) < 2 or len(batches) < 2:
