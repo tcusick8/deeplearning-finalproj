@@ -11,6 +11,9 @@ from torchvision import transforms
 
 
 # ---------------------------------------------------------------- augmentation
+NORM = transforms.Normalize((0.4914, 0.4822, 0.4465), (0.2470, 0.2435, 0.2616))
+
+
 def get_augmentation(color_strength=0.5, use_color=True, size=32):
     """Stochastic augmentation t ~ T: crop+flip, color distortion (jitter + grayscale).
 
@@ -29,7 +32,7 @@ def get_augmentation(color_strength=0.5, use_color=True, size=32):
             transforms.RandomGrayscale(p=0.2),
         ]
     ops.append(transforms.ToTensor())
-    ops.append(transforms.Normalize((0.4914, 0.4822, 0.4465), (0.2470, 0.2435, 0.2616)))
+    ops.append(NORM)
     return transforms.Compose(ops)
 
 
@@ -54,7 +57,11 @@ def make_encoder():
 
 
 def make_head(in_dim, head="nonlinear", hidden_dim=512, out_dim=128):
-    """Projection head g(.). 'nonlinear' = default; 'linear' and 'none' are ablations."""
+    """Projection head g(.). 'nonlinear' = default; 'linear' and 'none' are ablations.
+
+    Note: the official SimCLR code also puts BatchNorm in the head; this follows the
+    paper text (Linear-ReLU-Linear). Mention this as a deviation in the write-up.
+    """
     if head == "nonlinear":
         return nn.Sequential(
             nn.Linear(in_dim, hidden_dim, bias=False),

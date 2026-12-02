@@ -16,9 +16,7 @@ from torch.utils.data import DataLoader, random_split
 from torchvision import transforms
 from torchvision.datasets import CIFAR10
 
-from simclr import SimCLR
-
-NORM = transforms.Normalize((0.4914, 0.4822, 0.4465), (0.2470, 0.2435, 0.2616))
+from simclr import NORM, SimCLR
 
 
 @torch.no_grad()
@@ -26,7 +24,8 @@ def extract(model, loader, layer, dev):
     model.eval()
     feats, ys = [], []
     for x, y in loader:
-        h, z = model(x.to(dev))
+        with torch.autocast(device_type=dev, dtype=torch.bfloat16, enabled=dev == "cuda"):
+            h, z = model(x.to(dev))
         feats.append((h if layer == "h" else z).float().cpu())
         ys.append(y)
     return torch.cat(feats), torch.cat(ys)
@@ -59,19 +58,28 @@ def main():
     ap.add_argument("--data", default="./data")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", default=None, help="optional json path for the result")
+    ap.add_argument("--fake-data", action="store_true", help="debug: random images instead of CIFAR-10")
     args = ap.parse_args()
     assert args.ckpt or args.random_init, "give --ckpt or --random-init"
 
     torch.manual_seed(args.seed)
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     tf = transforms.Compose([transforms.ToTensor(), NORM])  # no augmentation at eval
-    full = CIFAR10(args.data, train=True, download=True, transform=tf)
-    test = CIFAR10(args.data, train=False, download=True, transform=tf)
-    train, val = random_split(full, [45000, 5000], generator=torch.Generator().manual_seed(0))
+    if args.fake_data:
+        from torchvision.datasets import FakeData
+        full, test = FakeData(1000, (3, 32, 32), 10, transform=tf), FakeData(200, (3, 32, 32), 10, transform=tf)
+        train, val = random_split(full, [900, 100], generator=torch.Generator().manual_seed(0))
+    else:
+        # download=False: run prepare_data.py on a login node first
+        full = CIFAR10(args.data, train=True, download=False, transform=tf)
+        test = CIFAR10(args.data, train=False, download=False, transform=tf)
+        # same 45k/5k split as the kNN monitor in train.py
+        train, val = random_split(full, [45000, 5000], generator=torch.Generator().manual_seed(0))
 
     model = SimCLR(head=args.head).to(dev)
     if args.ckpt:
-        model.load_state_dict(torch.load(args.ckpt, map_location=dev))
+        st = torch.load(args.ckpt, map_location=dev, weights_only=False)
+        model.load_state_dict(st["model"] if "model" in st else st)  # ckpt.pt or ckpt_last.pt
     for p in model.parameters():
         p.requires_grad = False
 
